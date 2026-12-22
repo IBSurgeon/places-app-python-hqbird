@@ -30,6 +30,84 @@ def get_connection():
                    charset="UTF8")
 
 
+# The SQL statements of the application, in two variants.
+#
+# "mysql" (default): the MySQL-compatible functions, the same text as for MariaDB.
+#     JSON_LENGTH and JSON_COMPACT need the parameter JsonExtensions = true.
+# "standard": the standard SQL/JSON functions and JSON_MODIFY. No parameter is necessary.
+#
+# Select the variant with the environment variable JSON_SQL.
+QUERIES = {
+    "mysql": {
+        "list":
+            "select id as \"id\", name as \"name\", type as \"type\", "
+            "longitude as \"longitude\", latitude as \"latitude\", "
+            "case when type = 'R' then (case when json_length(attr, '$.favorites') "
+            "is not null then json_length(attr, '$.favorites') else 0 end) || ' favorite meals' "
+            "when type = 'A' then (case when json_value(attr, '$.lastVisitDate') is not null "
+            "then json_value(attr, '$.lastVisitDate') else 'N/A' end) "
+            "when type = 'S' then (case when json_length(attr, '$.events') is not null "
+            "then json_length(attr, '$.events') else 0 end) || ' events' end as \"description\" "
+            "from locations",
+        "add_location":
+            "insert into locations (name, description, type, latitude, longitude, attr) "
+            "values (?, ?, ?, ?, ?, json_compact(?))",
+        "add_favorite":
+            "update locations set attr = json_array_append(attr, '$.favorites', json_compact(?)) where id = ?",
+        "add_event":
+            "update locations set attr = json_array_append(attr, '$.events', json_compact(?)) where id = ?",
+        "set_last_visit":
+            "update locations set attr = json_set(attr,'$.lastVisitDate', ?) where id = ?",
+    },
+    "standard": {
+        "list":
+            "select id as \"id\", name as \"name\", type as \"type\", "
+            "longitude as \"longitude\", latitude as \"latitude\", "
+            "case when type = 'R' then "
+            "coalesce(json_value(attr, '$.favorites.size()' returning int), 0) || ' favorite meals' "
+            "when type = 'A' then coalesce(json_value(attr, '$.lastVisitDate'), 'N/A') "
+            "when type = 'S' then "
+            "coalesce(json_value(attr, '$.events.size()' returning int), 0) || ' events' "
+            "end as \"description\" "
+            "from locations",
+        "add_location":
+            "insert into locations (name, description, type, latitude, longitude, attr) "
+            "values (?, ?, ?, ?, ?, ?)",
+        "add_favorite":
+            "update locations set attr = "
+            "json_modify(attr, '$.favorites', append cast(? as varchar(1000)) format json) where id = ?",
+        "add_event":
+            "update locations set attr = "
+            "json_modify(attr, '$.events', append cast(? as varchar(1000)) format json) where id = ?",
+        "set_last_visit":
+            "update locations set attr = "
+            "json_modify(attr, '$.lastVisitDate', update cast(? as varchar(20))) where id = ?",
+    },
+}
+
+# These statements are the same in the two variants: JSON_VALUE and JSON_QUERY are standard functions
+QUERY_RESTAURANT = "select " \
+                   "name as \"name\", " \
+                   "json_value(attr,'$.details.foodType') as \"foodType\", " \
+                   "json_value(attr,'$.details.menu') as \"menu\", " \
+                   "json_query(attr,'$.favorites') as \"favorites\" " \
+                   "from locations " \
+                   "where id = ?"
+
+QUERY_SPORTSVENUE = "select " \
+                    "name as \"name\", " \
+                    "json_value(attr,'$.details.yearOpened') as \"yearOpened\", " \
+                    "json_value(attr,'$.details.capacity') as \"capacity\", " \
+                    "json_query(attr,'$.events') as \"events\" " \
+                    "from locations " \
+                    "where id = ?"
+
+
+def sql(name):
+    variant = (os.getenv("JSON_SQL") or "mysql").lower()
+    return QUERIES[variant][name]
+
+
 def fetch_rows(cur):
     # Firebird keeps the case of a column alias only when the alias is in double quotes
     row_headers = [x[0] for x in cur.description]
@@ -53,16 +131,7 @@ def index():
         cur = conn.cursor()
 
         if request.method == 'GET':
-            query = "select id as \"id\", name as \"name\", type as \"type\", " \
-                    "longitude as \"longitude\", latitude as \"latitude\", " \
-                    "case when type = 'R' then (case when json_length(attr, '$.favorites') " \
-                    "is not null then json_length(attr, '$.favorites') else 0 end) || ' favorite meals' " \
-                    "when type = 'A' then (case when json_value(attr, '$.lastVisitDate') is not null " \
-                    "then json_value(attr, '$.lastVisitDate') else 'N/A' end) " \
-                    "when type = 'S' then (case when json_length(attr, '$.events') is not null " \
-                    "then json_length(attr, '$.events') else 0 end) || ' events' end as \"description\" " \
-                    "from locations"
-            cur.execute(query)
+            cur.execute(sql("list"))
             json_data = fetch_rows(cur)
 
         if request.method == 'POST':
@@ -72,9 +141,7 @@ def index():
             latitude = request.json['latitude']
             longitude = request.json['longitude']
             attr = request.json['attr']
-            query = "insert into locations (name, description, type, latitude, longitude, attr) " \
-                    "values (?, ?, ?, ?, ?, json_compact(?))"
-            cur.execute(query, (name, description, type, latitude, longitude, attr))
+            cur.execute(sql("add_location"), (name, description, type, latitude, longitude, attr))
             conn.commit()
             json_data = {'success': True}
 
@@ -84,17 +151,10 @@ def index():
 @locations.route('/api/locations/restaurant', methods=['GET'])
 def get_restaurant():
     id = request.args.get('id')
-    query = "select " \
-            "name as \"name\", " \
-            "json_value(attr,'$.details.foodType') as \"foodType\", " \
-            "json_value(attr,'$.details.menu') as \"menu\", " \
-            "json_query(attr,'$.favorites') as \"favorites\" " \
-            "from locations " \
-            "where id = ?"
 
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, [id])
+        cur.execute(QUERY_RESTAURANT, [id])
         json_obj = fetch_rows(cur)[0]
 
     json_obj['favorites'] = json_list(json_obj['favorites'])
@@ -105,11 +165,10 @@ def get_restaurant():
 def add_restaurant_favorite():
     id = request.json['locationId']
     details = request.json['details']
-    query = "update locations set attr = json_array_append(attr, '$.favorites', json_compact(?)) where id = ?"
 
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, [details, id])
+        cur.execute(sql("add_favorite"), [details, id])
         conn.commit()
 
     return response({'success': True})
@@ -118,17 +177,10 @@ def add_restaurant_favorite():
 @locations.route('/api/locations/sportsvenue', methods=['GET'])
 def get_sportsvenue():
     id = request.args.get('id')
-    query = "select " \
-            "name as \"name\", " \
-            "json_value(attr,'$.details.yearOpened') as \"yearOpened\", " \
-            "json_value(attr,'$.details.capacity') as \"capacity\", " \
-            "json_query(attr,'$.events') as \"events\" " \
-            "from locations " \
-            "where id = ?"
 
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, [id])
+        cur.execute(QUERY_SPORTSVENUE, [id])
         json_obj = fetch_rows(cur)[0]
 
     json_obj['events'] = json_list(json_obj['events'])
@@ -139,11 +191,10 @@ def get_sportsvenue():
 def add_sportsvenue_event():
     id = request.json['locationId']
     details = request.json['details']
-    query = "update locations set attr = json_array_append(attr, '$.events', json_compact(?)) where id = ?"
 
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, [details, id])
+        cur.execute(sql("add_event"), [details, id])
         conn.commit()
 
     return response({'success': True})
@@ -153,11 +204,10 @@ def add_sportsvenue_event():
 def attractions():
     locationId = request.args.get('id')
     lastVisitDate = request.args.get('dt')
-    query = "update locations set attr = json_set(attr,'$.lastVisitDate', ?) where id = ?"
 
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(query, [lastVisitDate, locationId])
+        cur.execute(sql("set_last_visit"), [lastVisitDate, locationId])
         conn.commit()
 
     return response({'success': True})

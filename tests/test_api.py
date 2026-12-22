@@ -6,8 +6,10 @@ Set the environment before the run:
   DB_HOST, DB_PORT   server address. Leave DB_HOST empty to use the embedded mode.
   DB_USER, DB_PASS   user and password
   FB_CLIENT_LIBRARY  optional, full path of the client library
+  PLACES_TEST_SQL    optional, the variants of the SQL statements to run: "mysql,standard" (default)
 
-The database needs the parameter JsonExtensions = true (firebird.conf or databases.conf).
+Each test runs for each variant. The variant "mysql" needs the parameter JsonExtensions = true
+(firebird.conf or databases.conf). The variant "standard" does not need it.
 
 Run:  python -m pytest tests
 """
@@ -33,6 +35,7 @@ from firebird.driver import connect, create_database
 import locations as api
 
 KEYS = {"id", "name", "type", "longitude", "latitude", "description"}
+VARIANTS = [v.strip() for v in os.getenv("PLACES_TEST_SQL", "mysql,standard").split(",") if v.strip()]
 
 
 def dsn():
@@ -48,8 +51,9 @@ def script_statements():
     return [s.strip() for s in re.split(r";\s*\n", text) if s.strip()]
 
 
-@pytest.fixture(scope="module")
-def client():
+@pytest.fixture(scope="module", params=VARIANTS)
+def client(request):
+    os.environ["JSON_SQL"] = request.param
     args = dict(user=os.getenv("DB_USER"), password=os.getenv("DB_PASS"))
     try:
         connect(dsn(), **args).drop_database()
@@ -131,11 +135,15 @@ def test_add_location(client):
     place = get(client, "/api/locations/restaurant?id=%d" % row["id"])
     assert place["foodType"] == "Thai" and place["favorites"] == []
 
-    # JSON_COMPACT removed the white space
+    # The variant "mysql" removes the white space with JSON_COMPACT
     with connect(dsn(), user=os.getenv("DB_USER"), password=os.getenv("DB_PASS"), charset="UTF8") as conn:
         cur = conn.cursor()
         cur.execute("select attr from locations where id = ?", [row["id"]])
-        assert cur.fetchone()[0] == '{"details":{"foodType":"Thai","menu":"http://example.com"},"favorites":[]}'
+        stored = cur.fetchone()[0]
+
+    assert json.loads(stored) == json.loads(attr)
+    if os.environ["JSON_SQL"] == "mysql":
+        assert stored == '{"details":{"foodType":"Thai","menu":"http://example.com"},"favorites":[]}'
 
 
 def test_add_location_bad_json(client):

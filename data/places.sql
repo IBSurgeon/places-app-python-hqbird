@@ -17,7 +17,7 @@ create table locations (
   type        char(1) default '' not null,
   latitude    decimal(9,6) not null,
   longitude   decimal(9,6) not null,
-  attr        blob sub_type text character set utf8 check (json_valid(attr))
+  attr        blob sub_type text character set utf8 check (attr is json)
 );
 
 commit;
