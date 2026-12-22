@@ -1,6 +1,8 @@
 # Places
 
-**Places** is a web application backed by the power, performance, and simplicity of [MariaDB](https://mariadb.com/), allows you to record all of your favorite locations using both structured (relational) and semi-structured (JSON) data!
+**Places** is a web application that records your favorite locations. It keeps structured (relational) data and semi-structured (JSON) data in one table of a [Firebird](https://firebirdsql.org/) database. The JSON functions come from HQbird 5 with SQL/JSON support.
+
+This repository is a port of the MariaDB sample [places-app-python](https://github.com/mariadb-developers/places-app-python). The section [What changed in the port](#port) shows how small the difference is.
 
 <p align="center" spacing="10">
     <kbd>
@@ -8,153 +10,192 @@
     </kbd>
 </p>
 
-This application is made of two parts:
+This application has two parts:
 
 * Client
-    - web UI that communicates with REST endpoints available through an API app (see below).
-    - is a React.js project located in the [client](src/client) folder.
+    - a web UI that calls the REST endpoints of the API app (see below).
+    - a React.js project in the [client](src/client) folder (a git submodule, not changed by the port).
 * API
-    - uses the [MariaDB Python Connector](https://github.com/mariadb-corporation/mariadb-connector-python) to connect to MariaDB.
-    - is a Python project located int the [api](src/api) folder.
-
-This README will walk you through the steps for getting the `Places` web application up and running using MariaDB.
+    - uses [firebird-driver](https://github.com/FirebirdSQL/python3-driver) to connect to Firebird.
+    - a Python (Flask) project in the [api](src/api) folder.
 
 # Table of Contents
 1. [Requirements](#requirements)
-2. [Getting started with MariaDB and JSON](#mariadb)
-2. [Get the code](#code)
+2. [Prepare the database](#database)
+3. [Get the code](#code)
 4. [Configure, build and run the apps](#app)
-    1. [Configure](#configure-api-app)
-    2. [Create and activate a Python virtual environment](#activate-virtual-env)
-    3. [Install Python packages](#install-python-packages)
-    4. [Build and run the Python API app](#build-run-api)
-    5. [Build and run the Client app](#build-run-client)
-5. [JSON Data Models](#data-models)
-6. [Support and contribution](#support-contribution)
-7. [License](#license)
+5. [Tests](#tests)
+6. [What changed in the port](#port)
+7. [JSON data models](#data-models)
+8. [License](#license)
 
 ## Requirements <a name="requirements"></a>
 
-This sample application requires the following to be installed/enabled on your machine:
+* HQbird 5 with SQL/JSON support (server and client library `fbclient`)
+* [Python (v. 3.8+)](https://www.python.org/downloads/)
+* [Node.js](https://nodejs.org/) and NPM (for the Client/UI app)
+* A [Google Maps API key](https://developers.google.com/maps/documentation/javascript/get-api-key) (for the Client/UI app)
 
-* [Python (v. 3+)](https://www.python.org/downloads/)
-* [MariaDB Connector/C (v. 3.1.5+)](https://mariadb.com/products/skysql/docs/clients/mariadb-connector-c-for-skysql-services/) (used by Connector/Python)
-* [Node.js (v. 12+)](https://nodejs.org/docs/latest-v12.x/api/index.html) (for the Client/UI app)
-* [NPM (v. 6+)](https://docs.npmjs.com/) (for the Client/UI app)
-* [MariaDB command-line client](https://mariadb.com/products/skysql/docs/clients/mariadb-clients/mariadb-client/) (optional), used to connect to MariaDB database instances.
+## 1.) Prepare the database <a name="database"></a>
 
-## 1.) Getting Started with MariaDB and JSON <a name="mariadb"></a>
-
-Set up a MariaDB database, loaded with the data this sample needs, using the [MariaDB JSON Quickstart](https://github.com/mariadb-developers/mariadb-json-quickstart), before continuing to the next step.
-
-## 2.) Get the code <a name="code"></a>
-
-First, use [git](git-scm.org) (through CLI or a client) to retrieve the code using `git clone`:
-Ts
-```
-$ git clone https://github.com/mariadb-developers/places-app-python.git
-```
-
-Next, because this repo uses a [git submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules), you will need to pull the [client application](https://github.com/mariadb-developers/todo-app-client) using:
-
-```bash
-$ git submodule update --init --recursive
-```
-
-## 3.) Configure, Build and Run the App <a name="app"></a>
-
-This application is made of two parts:
-
-* Client
-    - web UI that communicates with REST endpoints available through an API app (see below).
-    - is a React.js project located in the [client](src/client) folder.
-* API
-    - uses the [MariaDB Python Connector](https://github.com/mariadb-corporation/mariadb-connector-python) to connect to MariaDB.
-    - is a Python project located int the [api](src/api) folder.
-
-### a.) Configure the app <a name="configure-app"></a>
-
-Configure the MariaDB connection by [adding an .env file to the Node.js project](https://github.com/mariadb-corporation/mariadb-connector-nodejs/blob/master/documentation/promise-api.md#security-consideration). Add the .env file [here](src/api) (the `api` folder).
-
-Example implementation:
+The application uses the MySQL-compatible functions `JSON_LENGTH`, `JSON_COMPACT` and `JSON_VALID`. These functions need the parameter `JsonExtensions`. Set it in `firebird.conf` for all databases:
 
 ```
-DB_HOST=<host_address>
-DB_PORT=<port_number>
-DB_USER=<username>
-DB_PASS=<password>
-DB_NAME=places
+JsonExtensions = true
 ```
 
-**Configuring db.js**
+or in `databases.conf` for one database:
 
-The environmental variables from `.env` are used within [src/api/tasks.py](src/api/tasks.py) for the MariaDB Python Connector connection configuration settings:
-
-```python
-config = {
-    'host': os.getenv("DB_HOST"),
-    'port': int(os.getenv("DB_PORT")),
-    'user': os.getenv("DB_USER"),
-    'password': os.getenv("DB_PASS"),
-    'database': os.getenv("DB_NAME")
+```
+places = /data/places.fdb
+{
+	JsonExtensions = true
 }
 ```
 
-Note: MariaDB SkySQL requires SSL additions to connection. Details coming soon!
+Restart the server after a change of `firebird.conf`.
 
-### b.) Create and activate a Python virtual environment <a name="activate-virtual-env"></a>
-
-A virtual environment is a directory tree which contains Python executable files and other files which indicate that it is a virtual environment. Basically, it's the backbone for running your Python Flask app.
-
-Creation of [virtual environments](https://docs.python.org/3/library/venv.html?ref=hackernoon.com#venv-def) is done by executing the following command (within [/src/api](src/api)):
+Create the database and load the schema and the data with `isql`:
 
 ```
+$ isql -user SYSDBA -password <password>
+SQL> create database 'localhost:/data/places.fdb' default character set utf8;
+SQL> in data/places.sql;
+SQL> select count(*) from locations;
+```
+
+The last statement returns 14.
+
+## 2.) Get the code <a name="code"></a>
+
+```bash
+$ git clone https://github.com/IBSurgeon/places-app-python-hqbird.git
+$ cd places-app-python-hqbird
+$ git submodule update --init --recursive
+```
+
+The second command gets the [client application](https://github.com/mariadb-developers/places-app-client).
+
+## 3.) Configure, build and run the apps <a name="app"></a>
+
+### a.) Configure the API app
+
+Copy [src/api/.env.example](src/api/.env.example) to `src/api/.env` and set your values:
+
+```
+DB_HOST=localhost
+DB_PORT=3050
+DB_USER=SYSDBA
+DB_PASS=<password>
+DB_NAME=/data/places.fdb
+```
+
+`DB_NAME` is the path of the database on the server or its alias. If the client library is not in the default search path, set `FB_CLIENT_LIBRARY` to the full path of `fbclient.dll` or `libfbclient.so`.
+
+### b.) Create and activate a Python virtual environment
+
+In [src/api](src/api):
+
+```bash
 $ python3 -m venv venv
+$ . venv/bin/activate
 ```
 
-**Tip**: Tip: pyvenv is only available in Python 3.4 or later. For older versions please use the [virtualenv](https://virtualenv.pypa.io/en/latest/) tool. 
+On Windows: `venv\Scripts\activate`.
 
-Before you can start installing or using packages in your virtual environment, you’ll need to activate it. Activating a virtual environment will put the virtual environment-specific python and pip executables into your shell’s PATH.
-
-Activate the virtual environment using the following command (within [/src/api](src/api)):
+### c.) Install the Python packages
 
 ```bash
-$ . venv/bin/activate activate
+$ pip3 install -r requirements.txt
 ```
 
-### c.) Install Python packages <a name="install-python-packages"></a>
+### d.) Run the API app
 
-[Flask](https://flask.palletsprojects.com/en/1.1.x/?ref=hackernoon.com) is a micro web framework written in Python. It is classified as a [microframework](https://en.wikipedia.org/wiki/Microframework) because it does not require particular tools or libraries. 
-
-**TL;DR** It's what this app uses for the API.
-
-This app also uses the MariaDB Python Connector to connect to and communicate with MariaDB databases. 
-
-Install the necessary packages by executing the following command (within [/src/api](src/api)):
-
-```bash
-$ pip3 install flask mariadb python-dotenv
-```
-
-### d.) Build and run the Python [API app](src/api) <a name="build-run-api"></a>
-
-Once you've pulled down the code and have verified that all of the required packages are installed you're ready to run the application! 
-
-From [/src/api](src/api) execute the following CLI command to start the the Python project, which will start the application on https://localhost:8080.
+In [src/api](src/api):
 
 ```bash
 $ python3 api.py
 ```
 
-### e.) Build and run the [UI (Client) app](https://github.com/mariadb-developers/places-app-client) <a name="build-run-client"></a>
+The API listens on http://localhost:8080. Do a quick check:
 
-Once the API project is running you can now communicate with the exposed endpoints directly (via HTTP requests) or with the application UI, which is contained with the `client` folder of this repo.
+```bash
+$ curl http://localhost:8080/api/locations
+```
 
-To start the `client` application follow the instructions [here](https://github.com/mariadb-developers/places-app-client).
+### e.) Build and run the Client app
 
-## JSON Data Models <a name="data-models"></a>
+In [src/client](src/client):
 
-Below are samples of the data model per Location Type. 
+1. Add the file `.env` with your Google Maps key:
+
+    ```
+    REACT_APP_GOOGLE_API_KEY=<google_api_key_here>
+    ```
+
+2. Install the packages and start the client:
+
+    ```bash
+    $ npm install
+    $ npm start
+    ```
+
+The client uses `react-scripts` 3.2. On Node.js 17 or later, set `NODE_OPTIONS=--openssl-legacy-provider` before `npm start`.
+
+The client opens http://localhost:3000 and sends the API calls to http://localhost:8080.
+
+## Tests <a name="tests"></a>
+
+The tests in [tests/test_api.py](tests/test_api.py) create a database, load [data/places.sql](data/places.sql) and call each endpoint of the API.
+
+```bash
+$ pip3 install pytest
+$ export PLACES_TEST_DB=/data/places_test.fdb
+$ python3 -m pytest tests
+```
+
+The tests create and drop the database file `PLACES_TEST_DB`. The parameter `JsonExtensions = true` must be active for this file. The tests read `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS` and `FB_CLIENT_LIBRARY` from the environment.
+
+## What changed in the port <a name="port"></a>
+
+**SQL statements of the application.** Five of the six statements have the same text as for MariaDB. One statement has one change:
+
+| MariaDB | Firebird |
+| --- | --- |
+| `concat(json_length(attr, '$.favorites'), ' favorite meals')` | `json_length(attr, '$.favorites') \|\| ' favorite meals'` |
+
+These calls work without a change: `JSON_VALUE`, `JSON_QUERY`, `JSON_LENGTH`, `JSON_COMPACT(?)`, `JSON_ARRAY_APPEND(attr, '$.favorites', JSON_COMPACT(?))`, `JSON_SET(attr, '$.lastVisitDate', ?)`.
+
+**Schema** ([data/places.sql](data/places.sql)):
+
+| MariaDB | Firebird |
+| --- | --- |
+| `INT unsigned NOT NULL AUTO_INCREMENT` | `INT GENERATED BY DEFAULT AS IDENTITY` |
+| `longtext CHARACTER SET utf8mb4` | `BLOB SUB_TYPE TEXT CHARACTER SET UTF8` |
+| `CHECK (json_valid(attr))` | no change |
+| one `INSERT` with 14 rows | 14 `INSERT` statements |
+
+**Python code** ([src/api/locations.py](src/api/locations.py)):
+
+* The connector `mariadb` became `firebird-driver`. The parameter marker `?` is the same.
+* Each column has an alias in double quotes (`as "foodType"`). Firebird changes a name without quotes to upper case.
+* Each `INSERT` and `UPDATE` has a `commit()`. Each request closes its connection.
+* The API returns `favorites` and `events` as JSON arrays. The client needs arrays, and `JSON_QUERY` returns text.
+
+**The same statements in standard SQL/JSON.** HQbird can also do this work without the MySQL-compatible functions and without `JsonExtensions`:
+
+| MySQL-compatible | Standard SQL/JSON in HQbird |
+| --- | --- |
+| `json_length(attr, '$.favorites')` | `json_value(attr, '$.favorites.size()' returning int)` |
+| `json_array_append(attr, '$.favorites', json_compact(?))` | `json_modify(attr, '$.favorites', append cast(? as varchar(1000)) format json)` |
+| `json_set(attr, '$.lastVisitDate', ?)` | `json_modify(attr, '$.lastVisitDate', update cast(? as varchar(20)))` |
+| `json_valid(attr)` | `attr is json` |
+
+`JSON_MODIFY` is an extension, it is not in the SQL standard.
+
+## JSON data models <a name="data-models"></a>
+
+Below are samples of the data model for each location type.
 
 **Attraction (A)**
 ```json
@@ -164,7 +205,7 @@ Below are samples of the data model per Location Type.
 }
 ```
 
-**Restuarant (R)**
+**Restaurant (R)**
 ```json
 {
    "details":{
@@ -199,32 +240,12 @@ Below are samples of the data model per Location Type.
       {
          "date":"10/21/2019",
          "description":"Bulls vs Lakers"
-      },
-      {
-         "date":"11/5/2019",
-         "description":"Bulls vs Bucks"
-      },
-      {
-         "date":"11/5/2019",
-         "description":"Blackhawks vs Blues"
       }
    ]
 }
 ```
 
-## Support and Contribution <a name="support-contribution"></a>
-
-Please feel free to submit PR's, issues or requests to this project project directly.
-
-If you have any other questions, comments, or looking for more information on MariaDB please check out:
-
-* [MariaDB Developer Hub](https://mariadb.com/developers)
-* [MariaDB Community Slack](https://r.mariadb.com/join-community-slack)
-
-Or reach out to us diretly via:
-
-* [developers@mariadb.com](mailto:developers@mariadb.com)
-* [MariaDB Twitter](https://twitter.com/mariadb)
-
 ## License <a name="license"></a>
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=plastic)](https://opensource.org/licenses/MIT)
+
+The original application and the sample data are the work of the MariaDB developers team: [places-app-python](https://github.com/mariadb-developers/places-app-python), [mariadb-json-quickstart](https://github.com/mariadb-developers/mariadb-json-quickstart).
