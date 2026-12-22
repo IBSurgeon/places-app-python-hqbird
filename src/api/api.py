@@ -9,4 +9,5 @@ app.register_blueprint(locations)
 def version():
     return "1.0"
 
-app.run(port=8080)
+if __name__ == "__main__":
+    app.run(port=8080)

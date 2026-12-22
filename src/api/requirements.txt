@@ -1,0 +1,4 @@
+flask
+simplejson
+python-dotenv
+firebird-driver
